@@ -1,0 +1,20 @@
+﻿{
+    "passed":  true,
+    "checkedAtUtc":  "2026-04-13T23:39:52Z",
+    "first":  {
+                  "AptHash":  "249e74b1d19cdcdd49449ca5dc257966a55823c8069c5c744e92e1c409f6c8a3",
+                  "StepHash":  "21d4e26b365770f31a9bb9d3054c868b74819af7648f712c6c63b167050c8245",
+                  "SourceCompileHash":  "d852c94b32a041d42fa13e9b592ac4142f654674cc69b096f7cd0ecfb0254ed0",
+                  "SourceNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
+                  "PackagedNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
+                  "DeterministicVectorHash":  "d046536aa86482d0e9fac5d0485dd89a6a4514960d01667de53ae66463a85326"
+              },
+    "second":  {
+                   "AptHash":  "249e74b1d19cdcdd49449ca5dc257966a55823c8069c5c744e92e1c409f6c8a3",
+                   "StepHash":  "21d4e26b365770f31a9bb9d3054c868b74819af7648f712c6c63b167050c8245",
+                   "SourceCompileHash":  "d852c94b32a041d42fa13e9b592ac4142f654674cc69b096f7cd0ecfb0254ed0",
+                   "SourceNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
+                   "PackagedNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
+                   "DeterministicVectorHash":  "d046536aa86482d0e9fac5d0485dd89a6a4514960d01667de53ae66463a85326"
+               }
+}

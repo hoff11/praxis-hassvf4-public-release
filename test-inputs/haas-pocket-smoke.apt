@@ -1,0 +1,35 @@
+PARTNO/HAAS_VF4_POCKET_TEST
+UNITS/MM
+
+FROM/0,0,120
+RAPID
+
+$$ Approach above work
+GOTO/20,20,40
+GOTO/20,20,8
+
+$$ Rough pass, depth Z-2
+FEDRAT/450,MMPR
+GOTO/80,20,8
+GOTO/80,60,8
+GOTO/20,60,8
+GOTO/20,20,8
+
+$$ Step down to Z-5 and repeat contour
+GOTO/20,20,5
+FEDRAT/300,MMPR
+GOTO/80,20,5
+GOTO/80,60,5
+GOTO/20,60,5
+GOTO/20,20,5
+
+$$ Slot-like move across centerline
+GOTO/20,40,5
+FEDRAT/220,MMPR
+GOTO/80,40,5
+
+$$ Retract and safe return
+RAPID
+GOTO/20,20,40
+GOTO/0,0,120
+END

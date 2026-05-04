@@ -1,0 +1,6 @@
+# Generated corpus run output (timestamped per-run directories and summaries)
+test-output/
+
+# OS noise
+.DS_Store
+Thumbs.db
