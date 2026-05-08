@@ -152,6 +152,20 @@ $failureReason = ''
 if (-not [string]::IsNullOrWhiteSpace($ForceFailureReason)) {
   $packageSucceeded = $false
   $failureReason = $ForceFailureReason
+  switch ($ForceFailureReason.ToLowerInvariant()) {
+    'admissibility-failed' {
+      $admissibilityPassed = $false
+    }
+    'validation-failed' {
+      $validationPassed = $false
+    }
+    'authority-failed' {
+      $nonGovernedExecution = $true
+      if ($effectiveAuthorityMode -eq 'governed') {
+        $effectiveAuthorityMode = 'non-governed'
+      }
+    }
+  }
 } elseif (-not $admissibilityPassed) {
   $failureReason = 'admissibility-failed'
 } elseif (-not $validationPassed) {
@@ -439,17 +453,29 @@ This blocked package is still Gate 1 documentation output. It is not machine-rea
 "@ | Set-Content -Path "$packageRoot/logs/package-summary.json" -Encoding UTF8
 
 if (-not $packageSucceeded) {
-@"
-{
-  "packageStatus": "$packageStatus",
-  "failureReason": "$failureReason",
-  "effectiveAuthorityMode": "$effectiveAuthorityMode",
-  "admissibilityPassed": $($admissibilityPassed.ToString().ToLower()),
-  "validationPassed": $($validationPassed.ToString().ToLower()),
-  "recommendedAction": "Do not execute machine code. Review diagnostics and authority summary.",
-  "generatedAt": "$generatedAt"
-}
-"@ | Set-Content -Path "$packageRoot/logs/failure-report.json" -Encoding UTF8
+  # [APP / PACK MANAGER] — failure-report.json inline diagnostics extraction belongs in the app; shim assembles it here
+  $failedChecks = @()
+  if ($null -ne $compileArtifactObj.validation -and $null -ne $compileArtifactObj.validation.checks) {
+    $failedChecks = @($compileArtifactObj.validation.checks | Where-Object { $_.status -ne 'pass' } | ForEach-Object {
+      [PSCustomObject]@{ check = $_.check; detail = $_.detail; status = $_.status }
+    })
+  }
+  $inlineDiagnostics = @()
+  if ($null -ne $compileArtifactObj.diagnostics) {
+    $inlineDiagnostics = @($compileArtifactObj.diagnostics)
+  }
+  $failureReportObj = [ordered]@{
+    packageStatus         = $packageStatus
+    failureReason         = $failureReason
+    effectiveAuthorityMode = $effectiveAuthorityMode
+    admissibilityPassed   = $admissibilityPassed
+    validationPassed      = $validationPassed
+    failedChecks          = $failedChecks
+    diagnostics           = $inlineDiagnostics
+    recommendedAction     = 'Do not execute machine code. Review diagnostics and authority summary.'
+    generatedAt           = $generatedAt
+  }
+  $failureReportObj | ConvertTo-Json -Depth 6 | Set-Content -Path "$packageRoot/logs/failure-report.json" -Encoding UTF8
 }
 
 
