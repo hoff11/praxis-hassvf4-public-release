@@ -46,7 +46,8 @@ param(
   [string]$AptFile = '',
   [string]$StepFile = '',
   [string]$OutRoot = '',
-  [string]$ForceFailureReason = ''
+  [string]$ForceFailureReason = '',
+  [switch]$SkipIntegrityVerification
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,27 +73,16 @@ $aptFileJson = $aptFile -replace '\\', '/'
 $stepFileJson = $stepFile -replace '\\', '/'
 
 $packageRoot = "$outRoot/Praxis-Haas-VF4-package"
-$scenarioRoot = 'C:/dev/praxis-scenarios/haas-vf4-machine-release/checks/h6-compile'
-$scenarioCompileArtifact = "$scenarioRoot/compile-artifact.json"
-$scenarioNcFile = "$scenarioRoot/haas-pocket-smoke.nc"
-$scenarioCompileRequest = "$scenarioRoot/compile-request.json"
+$scenarioRoot = 'C:/dev/praxis-scenarios/compiler-machine-deployment/out'
+$scenarioCompileArtifact = "$scenarioRoot/artifact-run2.json"
+$scenarioNcFile = "$scenarioRoot/compiled.nc"
+$scenarioCompileRequest = "$scenarioRoot/compile-kernel.resolved.json"
 $scenarioCerFile = "$scenarioRoot/compile-execution-record.json"
-$scenarioCompileArtifactJson = $scenarioCompileArtifact -replace '\\', '/'
-$scenarioCerFileJson = $scenarioCerFile -replace '\\', '/'
+$scenarioReleaseEvidenceFile = "$scenarioRoot/release-evidence.json"
+$scenarioDeterminismFile = "$scenarioRoot/determinism.json"
 
 function Get-Sha256Hex([string]$path) {
   return (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-
-function Get-TextSha256Hex([string]$text) {
-  $sha = [System.Security.Cryptography.SHA256]::Create()
-  try {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
-    $hashBytes = $sha.ComputeHash($bytes)
-    return ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
-  } finally {
-    $sha.Dispose()
-  }
 }
 
 # [COMPILER] — input validation belongs in the compiler, not here
@@ -129,8 +119,6 @@ $dirs | ForEach-Object { New-Item -ItemType Directory -Force -Path $_ | Out-Null
 
 $generatedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $compileArtifactObj = Get-Content -Raw $scenarioCompileArtifact | ConvertFrom-Json
-$compileRequestObj = Get-Content -Raw $scenarioCompileRequest | ConvertFrom-Json
-$cerObj = Get-Content -Raw $scenarioCerFile | ConvertFrom-Json
 
 $admissibilityPassed = [bool]$compileArtifactObj.admissibilityPassed
 $validationPassed = [bool]$compileArtifactObj.validation.passed
@@ -182,6 +170,14 @@ if ($packageSucceeded) {
 Copy-Item -Force $scenarioCompileArtifact "$packageRoot/logs/compiler-output-artifact.json"
 Copy-Item -Force $scenarioCerFile "$packageRoot/logs/compile-execution-record.json"
 Copy-Item -Force $scenarioCompileRequest "$packageRoot/logs/compile-request.governed.json"
+if (-not (Test-Path $scenarioReleaseEvidenceFile)) {
+  throw "Missing compiler-emitted release evidence: $scenarioReleaseEvidenceFile"
+}
+if (-not (Test-Path $scenarioDeterminismFile)) {
+  throw "Missing compiler-emitted determinism evidence: $scenarioDeterminismFile"
+}
+Copy-Item -Force $scenarioReleaseEvidenceFile "$packageRoot/release-evidence.json"
+Copy-Item -Force $scenarioDeterminismFile "$packageRoot/logs/determinism.json"
 
 # [COMPILER] — digest computation belongs in the compiler; shim recomputes here because compiler does not yet emit these
 $aptHash = Get-Sha256Hex $aptFile
@@ -192,42 +188,19 @@ $requestPayloadHash = Get-Sha256Hex $scenarioCompileRequest
 $sourceNcHash = Get-Sha256Hex $scenarioNcFile
 $packagedNcHash = if ($packageSucceeded -and (Test-Path "$packageRoot/mcd/haas-pocket-smoke.nc")) { Get-Sha256Hex "$packageRoot/mcd/haas-pocket-smoke.nc" } else { '' }
 
-$deploymentCompilerId = [string]$compileRequestObj.deploymentCompilerRef.id
-$deploymentCompilerVersion = [string]$compileRequestObj.deploymentCompilerRef.version
-$deploymentCompilerDigest = [string]$compileRequestObj.deploymentCompilerRef.digest
-if ([string]::IsNullOrWhiteSpace($deploymentCompilerId)) {
-  $deploymentCompilerId = [string]$cerObj.deploymentCompilerIdentityRef.identityId
+$determinismObj = Get-Content -Raw "$packageRoot/logs/determinism.json" | ConvertFrom-Json
+$deterministicVectorHash = [string]$determinismObj.deterministicVectorHash
+if ([string]::IsNullOrWhiteSpace($deterministicVectorHash)) {
+  $deterministicVectorHash = [string]$determinismObj.vectorHash
 }
-if ([string]::IsNullOrWhiteSpace($deploymentCompilerVersion)) {
-  $deploymentCompilerVersion = [string]$cerObj.deploymentCompilerIdentityRef.version
+if ([string]::IsNullOrWhiteSpace($deterministicVectorHash)) {
+  throw "Compiler-emitted determinism.json missing deterministicVectorHash/vectorHash"
 }
-if ([string]::IsNullOrWhiteSpace($deploymentCompilerDigest)) {
-  $deploymentCompilerDigest = [string]$cerObj.deploymentCompilerIdentityRef.digest
+$requestPayloadHashWithPrefix = [string]$determinismObj.hashInputs.requestPayloadSha256
+if ([string]::IsNullOrWhiteSpace($requestPayloadHashWithPrefix)) {
+  throw "Compiler-emitted determinism.json missing hashInputs.requestPayloadSha256"
 }
-
-$targetControllerId = [string]$compileRequestObj.targetSelection.controllerBase.id
-$targetControllerVersion = [string]$compileRequestObj.targetSelection.controllerBase.version
-$targetMachineId = [string]$compileRequestObj.targetSelection.machineProfile.id
-$targetMachineVersion = [string]$compileRequestObj.targetSelection.machineProfile.version
-$targetPolicyId = [string]$compileRequestObj.targetSelection.policyPack.id
-$targetPolicyVersion = [string]$compileRequestObj.targetSelection.policyPack.version
-
-$executionRequestHash = "sha256:$requestPayloadHash"
-$cerNativeSha = [string](($cerObj.result.emittedArtifacts | Where-Object { $_.kind -eq 'native_code' } | Select-Object -First 1).sha256)
-$cerArtifactSha = [string](($cerObj.result.emittedArtifacts | Where-Object { $_.kind -eq 'output_artifact' } | Select-Object -First 1).sha256)
-$cerTraceSha = [string](($cerObj.result.emittedArtifacts | Where-Object { $_.kind -eq 'trace' } | Select-Object -First 1).sha256)
-
-# [COMPILER] — determinism vector and hash belong in the compiler as part of compile output
-$deterministicVector = @(
-  "apt:$aptHash",
-  "step:$stepHash",
-  "compile:$sourceCompileHash",
-  "source_nc:$sourceNcHash",
-  "packaged_nc:$packagedNcHash",
-  "machine:$machineCapabilityId",
-  "authority:$effectiveAuthorityMode"
-) -join "|"
-$deterministicVectorHash = Get-TextSha256Hex $deterministicVector
+$requestPayloadHash = $requestPayloadHashWithPrefix -replace '^sha256:', ''
 
 # [APP / PACK MANAGER] — mcd/machine-compile-data.json is a delivery artifact, assembled by the app from compiler outputs
 if ($packageSucceeded) {
@@ -403,25 +376,6 @@ This blocked package is still Gate 1 documentation output. It is not machine-rea
 "@ | Set-Content -Path "$packageRoot/operator/blocked-run-guidance.md" -Encoding UTF8
 }
 
-# [COMPILER] — determinism.json should be emitted by the compiler as part of compile output, not assembled here
-@"
-{
-  "determinismStatus": "sourced-from-h6-compile",
-  "inputApt": "$aptFileJson",
-  "inputStep": "$stepFileJson",
-  "deterministicVectorHash": "$deterministicVectorHash",
-  "hashInputs": {
-    "aptFileSha256": "$aptHash",
-    "stepFileSha256": "$stepHash",
-    "sourceCompileArtifactSha256": "$sourceCompileHash",
-    "sourceNcSha256": "$sourceNcHash",
-    "packagedNcSha256": "$packagedNcHash"
-  },
-  "sourceCompileArtifact": "$scenarioCompileArtifactJson",
-  "note": "Hash comparison is produced by scenario harness in release pipeline."
-}
-"@ | Set-Content -Path "$packageRoot/logs/determinism.json" -Encoding UTF8
-
 # [APP / PACK MANAGER] — package-summary.json is a derived presentation artifact, assembled by the app
 @"
 {
@@ -512,86 +466,6 @@ if (-not $packageSucceeded) {
 }
 "@ | Set-Content -Path "$packageRoot/manifest.json" -Encoding UTF8
 
-# [COMPILER] — release-evidence.json is a governed compile output; compiler should emit it, packager should copy it
-@"
-{
-  "schemaVersion": "release_evidence.v0.1",
-  "releasePackage": {
-    "name": "Praxis - Haas VF4",
-    "version": "v1-first-cut",
-    "status": "$packageStatus",
-    "failureReason": "$failureReason"
-  },
-  "generatedAt": "$generatedAt",
-  "authority": {
-    "mode": "$effectiveAuthorityMode",
-    "admissibilityPassed": $($admissibilityPassed.ToString().ToLower()),
-    "validationPassed": $($validationPassed.ToString().ToLower()),
-    "nonGovernedExecution": $($nonGovernedExecution.ToString().ToLower()),
-    "fallbackInferenceUsed": false
-  },
-  "executionRequestHash": "$executionRequestHash",
-  "targetSelection": {
-    "controllerBase": { "id": "$targetControllerId", "version": "$targetControllerVersion" },
-    "machineProfile": { "id": "$targetMachineId", "version": "$targetMachineVersion" },
-    "policyPack": { "id": "$targetPolicyId", "version": "$targetPolicyVersion" }
-  },
-  "deploymentCompilerRef": {
-    "id": "$deploymentCompilerId",
-    "version": "$deploymentCompilerVersion",
-    "digest": "$deploymentCompilerDigest",
-    "buildIdentity": "dev-build"
-  },
-  "compilerOutputArtifactRef": {
-    "path": "logs/compiler-output-artifact.json",
-    "sha256": "$sourceCompileHash"
-  },
-  "compileExecutionRecordRef": {
-    "path": "logs/compile-execution-record.json",
-    "requestId": "$($cerObj.input.requestId)",
-    "deploymentCompilerIdentityRef": {
-      "identityId": "$($cerObj.deploymentCompilerIdentityRef.identityId)",
-      "version": "$($cerObj.deploymentCompilerIdentityRef.version)",
-      "digest": "$($cerObj.deploymentCompilerIdentityRef.digest)"
-    }
-  },
-  "payloadChecksums": {
-    "nativeCodeSha256": "$cerNativeSha",
-    "compilerOutputArtifactSha256": "$cerArtifactSha",
-    "traceSha256": "$cerTraceSha"
-  },
-  "determinism": {
-    "status": "sourced-from-ci",
-    "vectorHash": "$deterministicVectorHash",
-    "evidenceRef": { "path": "logs/determinism.json" }
-  },
-  "fidelity": {
-    "level": "semantic-scaffold",
-    "truthLevel": "scaffolded-not-step-derived",
-    "cadDerived": false,
-    "constraintSource": "published-haas-vf4-base-model",
-    "constraintEvidence": "haas-vf-series-50x20x25-and-vf4-8p1k",
-    "gateClaim": "H6 authority-valid, non-geometry-authoritative"
-  },
-  "packageRefs": {
-    "limitations": "LIMITATIONS.md",
-    "operatorRunbook": "operator/operator-quickstart.md",
-    "nativeCode": "mcd/haas-pocket-smoke.nc",
-    "machineCompileData": "mcd/machine-compile-data.json",
-    "packageSummary": "logs/package-summary.json",
-    "determinism": "logs/determinism.json"
-  },
-  "debugContext": {
-    "localSourcePaths": {
-      "stepFile": "$stepFileJson",
-      "aptFile": "$aptFileJson",
-      "sourceArtifact": "$scenarioCompileArtifactJson",
-      "sourceCer": "$scenarioCerFileJson"
-    }
-  }
-}
-"@ | Set-Content -Path "$packageRoot/release-evidence.json" -Encoding UTF8
-
 if (-not $packageSucceeded) {
 @"
 Praxis - Haas VF4 blocked package
@@ -600,6 +474,15 @@ Failure reason: $failureReason
 Do not execute this package on a machine.
 Review logs/failure-report.json, logs/compiler-output-artifact.json, logs/compile-execution-record.json, and logs/package-summary.json.
 "@ | Set-Content -Path "$packageRoot/BLOCKED.txt" -Encoding UTF8
+}
+
+# Hard fail-closed verifier: package intent/evidence/artifact consistency must hold.
+if (-not $SkipIntegrityVerification) {
+  $integrityVerifier = "$root/scripts/verify-package-integrity.ps1"
+  if (-not (Test-Path $integrityVerifier)) {
+    throw "Missing package integrity verifier script: $integrityVerifier"
+  }
+  & $integrityVerifier -PackageRoot $packageRoot
 }
 
 Write-Host "First-cut package generated at: $packageRoot"
