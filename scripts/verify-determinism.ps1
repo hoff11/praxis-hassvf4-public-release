@@ -2,42 +2,47 @@ $ErrorActionPreference = 'Stop'
 
 $root = 'C:/dev/Praxis-HaasVF4-Public-Release'
 $generator = "$root/scripts/generate-first-cut-package.ps1"
-$manifestPath = "$root/test-output/Praxis-Haas-VF4-package/manifest.json"
+$determinismPath = "$root/test-output/Praxis-Haas-VF4-package/logs/determinism.json"
 $reportPath = "$root/logs/determinism-check.json"
 
 if (-not (Test-Path $generator)) {
     throw "Missing generator script: $generator"
 }
 
-function Run-And-CaptureDigest() {
+function Invoke-CaptureDigest() {
     powershell -NoProfile -ExecutionPolicy Bypass -File $generator | Out-Null
-    if (-not (Test-Path $manifestPath)) {
-        throw "Missing manifest after generation: $manifestPath"
+    if (-not (Test-Path $determinismPath)) {
+        throw "Missing determinism evidence after generation: $determinismPath"
     }
-    $manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
-    if ($null -eq $manifest.artifactDigests) {
-        throw "Manifest missing artifactDigests"
+    $determinism = Get-Content -Raw $determinismPath | ConvertFrom-Json
+    if ($null -eq $determinism.deterministicVectorHash) {
+        throw "Determinism evidence missing deterministicVectorHash"
     }
+    $hashInputs = $determinism.hashInputs
     return [pscustomobject]@{
-        AptHash = [string]$manifest.artifactDigests.aptFileSha256
-        StepHash = [string]$manifest.artifactDigests.stepFileSha256
-        SourceCompileHash = [string]$manifest.artifactDigests.sourceCompileArtifactSha256
-        SourceNcHash = [string]$manifest.artifactDigests.sourceNcSha256
-        PackagedNcHash = [string]$manifest.artifactDigests.packagedNcSha256
-        DeterministicVectorHash = [string]$manifest.artifactDigests.deterministicVectorHash
+        DeterministicVectorHash = [string]$determinism.deterministicVectorHash
+        RequestPayloadSha256 = [string]$hashInputs.requestPayloadSha256
+        SourceContentSha256 = [string]$hashInputs.sourceContentSha256
+        OutputArtifactSha256 = [string]$hashInputs.outputArtifactSha256
+        NativeCodeSha256 = [string]$hashInputs.nativeCodeSha256
+        MachineHash = [string]$hashInputs.machineHash
+        AuthorityHash = [string]$hashInputs.authorityHash
+        CompilerHash = [string]$hashInputs.compilerHash
     }
 }
 
-$first = Run-And-CaptureDigest
-$second = Run-And-CaptureDigest
+$first = Invoke-CaptureDigest
+$second = Invoke-CaptureDigest
 
 $passed = (
-    $first.AptHash -eq $second.AptHash -and
-    $first.StepHash -eq $second.StepHash -and
-    $first.SourceCompileHash -eq $second.SourceCompileHash -and
-    $first.SourceNcHash -eq $second.SourceNcHash -and
-    $first.PackagedNcHash -eq $second.PackagedNcHash -and
-    $first.DeterministicVectorHash -eq $second.DeterministicVectorHash
+    $first.DeterministicVectorHash -eq $second.DeterministicVectorHash -and
+    $first.RequestPayloadSha256 -eq $second.RequestPayloadSha256 -and
+    $first.SourceContentSha256 -eq $second.SourceContentSha256 -and
+    $first.OutputArtifactSha256 -eq $second.OutputArtifactSha256 -and
+    $first.NativeCodeSha256 -eq $second.NativeCodeSha256 -and
+    $first.MachineHash -eq $second.MachineHash -and
+    $first.AuthorityHash -eq $second.AuthorityHash -and
+    $first.CompilerHash -eq $second.CompilerHash
 )
 
 $report = [pscustomobject]@{

@@ -1,9 +1,52 @@
 # =============================================================================
-# BOOTSTRAP SHIM — generate-first-cut-package.ps1
+# OPERATIONAL ROLE: Assembler + Verifier Launcher
+# generate-first-cut-package.ps1
 # =============================================================================
-# This script is a temporary stand-in for functionality that belongs in three
-# separate Praxis subsystems. It exists only until those subsystems are built.
-# DO NOT grow this script. Every new feature added here is technical debt.
+#
+# THIS SCRIPT DOES NOT CREATE TRUTH
+# This script is the ASSEMBLY LAYER between upstream compiler/scenario truth
+# production and release verification. It reads canonical compiler-emitted
+# evidence files and assembles them into a package for operator delivery.
+#
+# EXPLICIT RESPONSIBILITIES:
+#   1. Read compiler-emitted truth files (release-evidence.json, determinism.json,
+#      artifact.json, compile-execution-record.json)
+#   2. Validate all upstream truth files exist and are readable
+#   3. Copy them into package directory layout
+#   4. Verify copy integrity (byte-for-byte match to source)
+#   5. Assemble manifest.json with REFERENCES to canonical upstream hashes
+#      (does NOT recalculate hashes)
+#   6. Generate presentation artifacts (operator runbook, FreeCAD launcher)
+#   7. Invoke verify-package-integrity.ps1 as HARD FAIL-CLOSED GATE
+#   8. Throw error and halt if verifier reports ANY mismatch
+#
+# EXPLICIT NON-RESPONSIBILITIES (these belong UPSTREAM):
+#   - Do NOT determine authority mode (read from release-evidence.json)
+#   - Do NOT calculate or recompute digests (read from release-evidence.json)
+#   - Do NOT determine package status (read from release-evidence.json)
+#   - Do NOT infer determinism (read from determinism.json)
+#   - Do NOT author compile-execution-record (read from compiler output)
+#   - Do NOT validate compilation logic (compiler owns this)
+#
+# OPERATOR INTERPRETATION:
+#   Package is READY FOR DELIVERY only when this script completes AND
+#   verify-package-integrity.ps1 reports zero mismatches and authority=governed.
+#   If this script throws an error, package assembly or verification failed.
+#   If verifier fails, do NOT proceed to release council promotion.
+#
+# TRUTH PRODUCTION CHAIN:
+#   [1. COMPILER] Emits canonical truth files (artifact.json, determinism.json,
+#       compile-execution-record.json, release-evidence.json)
+#   [2. SCENARIO] Sequences compiler invocation and validates compile success
+#   [3. ASSEMBLER] (this script) Copies truth into package layout
+#   [4. VERIFIER] (verify-package-integrity.ps1) Checks evidence consistency
+#   [5. OPERATOR] Reads release-evidence.json + manifest.json + LIMITATIONS.md
+#   [6. COUNCIL] Makes final promotion decision
+#
+# BOOTSTRAP NOTE:
+#   This script is a temporary stand-in for functionality that belongs in three
+#   separate Praxis subsystems. It exists only until those subsystems are built.
+#   DO NOT grow this script. Every new feature added here is technical debt.
 #
 # FUTURE OWNER MAP:
 #
@@ -46,7 +89,7 @@ param(
   [string]$AptFile = '',
   [string]$StepFile = '',
   [string]$OutRoot = '',
-  [string]$ForceFailureReason = '',
+  [string]$PackageRoot = '',
   [switch]$SkipIntegrityVerification
 )
 
@@ -72,7 +115,11 @@ if ([string]::IsNullOrWhiteSpace($OutRoot)) {
 $aptFileJson = $aptFile -replace '\\', '/'
 $stepFileJson = $stepFile -replace '\\', '/'
 
-$packageRoot = "$outRoot/Praxis-Haas-VF4-package"
+if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
+  $packageRoot = "$outRoot/Praxis-Haas-VF4-package"
+} else {
+  $packageRoot = $PackageRoot
+}
 $scenarioRoot = 'C:/dev/praxis-scenarios/compiler-machine-deployment/out'
 $scenarioCompileArtifact = "$scenarioRoot/artifact-run2.json"
 $scenarioNcFile = "$scenarioRoot/compiled.nc"
@@ -83,6 +130,20 @@ $scenarioDeterminismFile = "$scenarioRoot/determinism.json"
 
 function Get-Sha256Hex([string]$path) {
   return (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Assert-CopiedFileIntegrity([string]$sourcePath, [string]$targetPath, [string]$label) {
+  if (-not (Test-Path $sourcePath)) {
+    throw "$label source missing: $sourcePath"
+  }
+  if (-not (Test-Path $targetPath)) {
+    throw "$label target missing: $targetPath"
+  }
+  $sourceHash = Get-Sha256Hex $sourcePath
+  $targetHash = Get-Sha256Hex $targetPath
+  if ($sourceHash -ne $targetHash) {
+    throw "$label copy verification failed: source hash $sourceHash != target hash $targetHash"
+  }
 }
 
 # [COMPILER] — input validation belongs in the compiler, not here
@@ -104,6 +165,16 @@ if (-not (Test-Path $scenarioCompileRequest)) {
 if (-not (Test-Path $scenarioCerFile)) {
   throw "Missing scenario compile execution record: $scenarioCerFile"
 }
+if (-not (Test-Path $scenarioReleaseEvidenceFile)) {
+  throw "Missing compiler-emitted release evidence: $scenarioReleaseEvidenceFile"
+}
+if (-not (Test-Path $scenarioDeterminismFile)) {
+  throw "Missing compiler-emitted determinism evidence: $scenarioDeterminismFile"
+}
+
+if ($PSBoundParameters.ContainsKey('ForceFailureReason')) {
+  throw "ForceFailureReason is removed in SR-P2-1. Package truth must come from canonical compiler-emitted evidence."
+}
 
 if (Test-Path $packageRoot) {
     Remove-Item -Recurse -Force $packageRoot
@@ -118,77 +189,47 @@ $dirs = @(
 $dirs | ForEach-Object { New-Item -ItemType Directory -Force -Path $_ | Out-Null }
 
 $generatedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-$compileArtifactObj = Get-Content -Raw $scenarioCompileArtifact | ConvertFrom-Json
-
-$admissibilityPassed = [bool]$compileArtifactObj.admissibilityPassed
-$validationPassed = [bool]$compileArtifactObj.validation.passed
-$effectiveAuthorityMode = [string]$compileArtifactObj.metadata.effectiveAuthorityMode
-if ([string]::IsNullOrWhiteSpace($effectiveAuthorityMode)) {
-  $effectiveAuthorityMode = 'unknown'
-}
-$machineCapabilityId = [string]$compileArtifactObj.machineCapabilityId
-if ([string]::IsNullOrWhiteSpace($machineCapabilityId)) {
-  $machineCapabilityId = 'haas-vf4'
-}
-$nonGovernedExecution = $false
-if ($null -ne $compileArtifactObj.metadata.nonGovernedExecution) {
-  $nonGovernedExecution = [bool]$compileArtifactObj.metadata.nonGovernedExecution
-}
-
-$packageSucceeded = $admissibilityPassed -and $validationPassed -and -not $nonGovernedExecution -and ($effectiveAuthorityMode -eq 'governed')
-$failureReason = ''
-if (-not [string]::IsNullOrWhiteSpace($ForceFailureReason)) {
-  $packageSucceeded = $false
-  $failureReason = $ForceFailureReason
-  switch ($ForceFailureReason.ToLowerInvariant()) {
-    'admissibility-failed' {
-      $admissibilityPassed = $false
-    }
-    'validation-failed' {
-      $validationPassed = $false
-    }
-    'authority-failed' {
-      $nonGovernedExecution = $true
-      if ($effectiveAuthorityMode -eq 'governed') {
-        $effectiveAuthorityMode = 'non-governed'
-      }
-    }
-  }
-} elseif (-not $admissibilityPassed) {
-  $failureReason = 'admissibility-failed'
-} elseif (-not $validationPassed) {
-  $failureReason = 'validation-failed'
-} elseif ($nonGovernedExecution -or $effectiveAuthorityMode -ne 'governed') {
-  $failureReason = 'authority-failed'
-}
-
-$packageStatus = if ($packageSucceeded) { 'success' } else { 'blocked' }
-
-if ($packageSucceeded) {
-  Copy-Item -Force $scenarioNcFile "$packageRoot/mcd/haas-pocket-smoke.nc"
-}
 Copy-Item -Force $scenarioCompileArtifact "$packageRoot/logs/compiler-output-artifact.json"
 Copy-Item -Force $scenarioCerFile "$packageRoot/logs/compile-execution-record.json"
 Copy-Item -Force $scenarioCompileRequest "$packageRoot/logs/compile-request.governed.json"
-if (-not (Test-Path $scenarioReleaseEvidenceFile)) {
-  throw "Missing compiler-emitted release evidence: $scenarioReleaseEvidenceFile"
-}
-if (-not (Test-Path $scenarioDeterminismFile)) {
-  throw "Missing compiler-emitted determinism evidence: $scenarioDeterminismFile"
-}
 Copy-Item -Force $scenarioReleaseEvidenceFile "$packageRoot/release-evidence.json"
 Copy-Item -Force $scenarioDeterminismFile "$packageRoot/logs/determinism.json"
 
-# [COMPILER] — digest computation belongs in the compiler; shim recomputes here because compiler does not yet emit these
-$aptHash = Get-Sha256Hex $aptFile
-$stepHash = Get-Sha256Hex $stepFile
-$sourceCompileHash = Get-Sha256Hex $scenarioCompileArtifact
-$sourceCerHash = Get-Sha256Hex $scenarioCerFile
-$requestPayloadHash = Get-Sha256Hex $scenarioCompileRequest
-$sourceNcHash = Get-Sha256Hex $scenarioNcFile
-$packagedNcHash = if ($packageSucceeded -and (Test-Path "$packageRoot/mcd/haas-pocket-smoke.nc")) { Get-Sha256Hex "$packageRoot/mcd/haas-pocket-smoke.nc" } else { '' }
+Assert-CopiedFileIntegrity $scenarioCompileArtifact "$packageRoot/logs/compiler-output-artifact.json" "compile artifact"
+Assert-CopiedFileIntegrity $scenarioCerFile "$packageRoot/logs/compile-execution-record.json" "compile execution record"
+Assert-CopiedFileIntegrity $scenarioCompileRequest "$packageRoot/logs/compile-request.governed.json" "governed compile request"
+Assert-CopiedFileIntegrity $scenarioReleaseEvidenceFile "$packageRoot/release-evidence.json" "release evidence"
+Assert-CopiedFileIntegrity $scenarioDeterminismFile "$packageRoot/logs/determinism.json" "determinism evidence"
 
+$compileArtifactObj = Get-Content -Raw "$packageRoot/logs/compiler-output-artifact.json" | ConvertFrom-Json
+$releaseEvidenceObj = Get-Content -Raw "$packageRoot/release-evidence.json" | ConvertFrom-Json
 $determinismObj = Get-Content -Raw "$packageRoot/logs/determinism.json" | ConvertFrom-Json
+$cerObj = Get-Content -Raw "$packageRoot/logs/compile-execution-record.json" | ConvertFrom-Json
+
+$packageStatus = [string]$releaseEvidenceObj.packageStatus
+if ([string]::IsNullOrWhiteSpace($packageStatus)) {
+  throw "Canonical release-evidence.json missing packageStatus"
+}
+$failureReason = [string]$releaseEvidenceObj.failureReason
+$effectiveAuthorityMode = [string]$releaseEvidenceObj.authority.mode
+$nonGovernedExecution = [bool]$releaseEvidenceObj.authority.nonGovernedExecution
+$admissibilityPassed = [bool]$releaseEvidenceObj.authority.admissibilityPassed
+$validationPassed = [bool]$releaseEvidenceObj.authority.validationPassed
+$packageSucceeded = ($packageStatus -eq 'success')
+
+$machineCapabilityId = [string]$releaseEvidenceObj.targetSelection.machineProfile.id
+if ([string]::IsNullOrWhiteSpace($machineCapabilityId)) {
+  $machineCapabilityId = [string]$compileArtifactObj.machineCapabilityId
+}
+if ([string]::IsNullOrWhiteSpace($machineCapabilityId)) {
+  $machineCapabilityId = 'haas-vf4'
+}
+
+if ($packageSucceeded) {
+  Copy-Item -Force $scenarioNcFile "$packageRoot/mcd/haas-pocket-smoke.nc"
+  Assert-CopiedFileIntegrity $scenarioNcFile "$packageRoot/mcd/haas-pocket-smoke.nc" "compiled NC"
+}
+
 $deterministicVectorHash = [string]$determinismObj.deterministicVectorHash
 if ([string]::IsNullOrWhiteSpace($deterministicVectorHash)) {
   $deterministicVectorHash = [string]$determinismObj.vectorHash
@@ -196,11 +237,19 @@ if ([string]::IsNullOrWhiteSpace($deterministicVectorHash)) {
 if ([string]::IsNullOrWhiteSpace($deterministicVectorHash)) {
   throw "Compiler-emitted determinism.json missing deterministicVectorHash/vectorHash"
 }
-$requestPayloadHashWithPrefix = [string]$determinismObj.hashInputs.requestPayloadSha256
-if ([string]::IsNullOrWhiteSpace($requestPayloadHashWithPrefix)) {
+$requestPayloadHash = [string]$determinismObj.hashInputs.requestPayloadSha256
+if ([string]::IsNullOrWhiteSpace($requestPayloadHash)) {
   throw "Compiler-emitted determinism.json missing hashInputs.requestPayloadSha256"
 }
-$requestPayloadHash = $requestPayloadHashWithPrefix -replace '^sha256:', ''
+
+$compilerOutputArtifactSha256 = [string]$releaseEvidenceObj.compilerOutputArtifactRef.sha256
+if ([string]::IsNullOrWhiteSpace($compilerOutputArtifactSha256)) {
+  throw "Canonical release-evidence.json missing compilerOutputArtifactRef.sha256"
+}
+$deploymentCompilerDigest = [string]$cerObj.deploymentCompilerIdentityRef.digest
+if ([string]::IsNullOrWhiteSpace($deploymentCompilerDigest)) {
+  throw "Canonical compile-execution-record.json missing deploymentCompilerIdentityRef.digest"
+}
 
 # [APP / PACK MANAGER] — mcd/machine-compile-data.json is a delivery artifact, assembled by the app from compiler outputs
 if ($packageSucceeded) {
@@ -213,7 +262,7 @@ if ($packageSucceeded) {
   "validationPassed": $($validationPassed.ToString().ToLower()),
   "sourceAptFile": "$aptFileJson",
   "sourceStepFile": "$stepFileJson",
-  "sourceNcFile": "$packageRoot/mcd/haas-pocket-smoke.nc",
+  "sourceNcFile": "mcd/haas-pocket-smoke.nc",
   "generatedAt": "$generatedAt"
 }
 "@ | Set-Content -Path "$packageRoot/mcd/machine-compile-data.json" -Encoding UTF8
@@ -381,6 +430,7 @@ This blocked package is still Gate 1 documentation output. It is not machine-rea
 {
   "machineCapabilityId": "$machineCapabilityId",
   "policyBinding": "Haas VF4 + Praxis Shop Policy",
+  "truthSource": "release-evidence.json",
   "authority": {
     "effectiveMode": "$effectiveAuthorityMode",
     "nonGovernedExecution": $($nonGovernedExecution.ToString().ToLower())
@@ -443,21 +493,28 @@ if (-not $packageSucceeded) {
   "failureReason": "$failureReason",
   "machineCapabilityId": "$machineCapabilityId",
   "policyBinding": "Haas VF4 + Praxis Shop Policy",
-  "sourceStepFile": "debugContext.localSourcePaths.stepFile",
-  "sourceCompileArtifact": "debugContext.localSourcePaths.sourceArtifact",
+  "sourceStepFile": "$stepFileJson",
+  "sourceCompileArtifact": "logs/compiler-output-artifact.json",
   "effectiveAuthorityMode": "$effectiveAuthorityMode",
   "admissibilityPassed": $($admissibilityPassed.ToString().ToLower()),
   "validationPassed": $($validationPassed.ToString().ToLower()),
   "generatedAt": "$generatedAt",
+  "canonicalTruthRefs": {
+    "releaseEvidence": "release-evidence.json",
+    "determinism": "logs/determinism.json",
+    "compileExecutionRecord": "logs/compile-execution-record.json",
+    "compilerOutputArtifact": "logs/compiler-output-artifact.json",
+    "compileRequest": "logs/compile-request.governed.json"
+  },
+  "canonicalHashes": {
+    "executionRequestHash": "$requestPayloadHash",
+    "compilerOutputArtifactSha256": "$compilerOutputArtifactSha256",
+    "deterministicVectorHash": "$deterministicVectorHash",
+    "deploymentCompilerDigest": "$deploymentCompilerDigest"
+  },
   "artifactDigests": {
-    "aptFileSha256": "$aptHash",
-    "stepFileSha256": "$stepHash",
-    "sourceCompileArtifactSha256": "$sourceCompileHash",
-    "sourceCerSha256": "$sourceCerHash",
-    "compileRequestPayloadSha256": "$requestPayloadHash",
-    "sourceNcSha256": "$sourceNcHash",
-    "packagedNcSha256": "$packagedNcHash",
-    "deterministicVectorHash": "$deterministicVectorHash"
+    "sourceCompileArtifactSha256": "$($compilerOutputArtifactSha256 -replace '^sha256:', '')",
+    "compileRequestPayloadSha256": "$requestPayloadHash"
   },
   "fidelity": {
     "level": "semantic-scaffold",

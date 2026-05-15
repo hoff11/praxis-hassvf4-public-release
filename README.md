@@ -19,6 +19,12 @@ The package authority model is explicit:
 
 - test-inputs/haas-pocket-smoke.apt
 
+## Current APT samples
+
+- `test-inputs/haas-pocket-smoke.apt` - minimal current-model smoke input.
+- `test-inputs/haas-extended-positive-z.apt` - richer multi-tool/current positive-Z success input.
+- `test-inputs/haas-work-offset-negative-z.apt` - normal CNC program-space negative-Z input. In Praxis v1 this is expected to compile, while release evidence must state that setup-aware coordinate envelope proof was not performed.
+
 ## Added machine inputs
 
 - test-inputs/VF-4_STEP_2019-01.STEP
@@ -47,9 +53,15 @@ Outputs are written under:
 - `test-output/corpus-runs/corpus-results.csv`
 - `test-output/corpus-runs/corpus-results.json`
 
-## Cross-Repo Testing (PRAXIS_TEST_ROOT)
+## Cross-Repo Testing
 
-The canonical APT corpus lives in `praxis-scenarios/testing/inputs/haas-vf4/apt-corpus/`. When `PRAXIS_TEST_ROOT` is set, `run-apt-corpus.ps1` automatically resolves the corpus from there instead of the local `test-inputs/apt-corpus/` fallback.
+The canonical Haas VF-4 APT corpus lives in:
+
+```text
+praxis-scenarios/haas-vf4-input-corpus/
+```
+
+The corpus manifest defines expected behavior for basic, boundary, complex, and failure cases. Current v1 compatibility scope is explicit: APT is treated as engineering intent, and setup-aware coordinate envelope proof is not performed unless future frozen job setup/tool offset context is supplied.
 
 To run the full cross-repo test suite (fixture runner + golden corpus determinism + baseline integrity):
 
@@ -58,4 +70,4 @@ To run the full cross-repo test suite (fixture runner + golden corpus determinis
 .\run-cross-repo-tests.ps1
 ```
 
-The local `test-inputs/apt-corpus/` copy is retained per D-037 (copy-first, no-removal until scenario CI is green).
+The local `test-inputs/` files are release-facing smoke samples. The scenario corpus is the shared regression corpus.

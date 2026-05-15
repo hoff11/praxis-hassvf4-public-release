@@ -1,20 +1,24 @@
 ﻿{
     "passed":  true,
-    "checkedAtUtc":  "2026-04-13T23:39:52Z",
+    "checkedAtUtc":  "2026-05-11T22:41:03Z",
     "first":  {
-                  "AptHash":  "249e74b1d19cdcdd49449ca5dc257966a55823c8069c5c744e92e1c409f6c8a3",
-                  "StepHash":  "21d4e26b365770f31a9bb9d3054c868b74819af7648f712c6c63b167050c8245",
-                  "SourceCompileHash":  "d852c94b32a041d42fa13e9b592ac4142f654674cc69b096f7cd0ecfb0254ed0",
-                  "SourceNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
-                  "PackagedNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
-                  "DeterministicVectorHash":  "d046536aa86482d0e9fac5d0485dd89a6a4514960d01667de53ae66463a85326"
+                  "DeterministicVectorHash":  "sha256:575b3063a6904600d54dafb8e22b626131830127d9a2898dd69e90bae24ee8f9",
+                  "RequestPayloadSha256":  "sha256:03357cdced81fe7e4140aa656a7cb265fb30e8531cb69a7d33fe885c6382a5c2",
+                  "SourceContentSha256":  "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "OutputArtifactSha256":  "sha256:afc4f8b4d0f0de8f3f61c9b2f63e969926addc95dcc6b615ee74f55395524582",
+                  "NativeCodeSha256":  "sha256:309c8d45e1d86ea7d584f612439f723845f40b96f83d37cdfa147559eff0d18e",
+                  "MachineHash":  "sha256:ddbec1a7b14ca561b9df1fc04b21b683e5dda3dff215f4c6337f157201ac3374",
+                  "AuthorityHash":  "sha256:333c04dd151a2a6831c039cb9a651df29198be8a04e16ce861d4b6a34a11c954",
+                  "CompilerHash":  "sha256:4521db78925e882dca235def595b69a46cea0a9ad764db2adfecf63e37296f9d"
               },
     "second":  {
-                   "AptHash":  "249e74b1d19cdcdd49449ca5dc257966a55823c8069c5c744e92e1c409f6c8a3",
-                   "StepHash":  "21d4e26b365770f31a9bb9d3054c868b74819af7648f712c6c63b167050c8245",
-                   "SourceCompileHash":  "d852c94b32a041d42fa13e9b592ac4142f654674cc69b096f7cd0ecfb0254ed0",
-                   "SourceNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
-                   "PackagedNcHash":  "f270d5c41ad30218ac7ff4f6d3a8e579abd6345f8f30da125403f3887901b03b",
-                   "DeterministicVectorHash":  "d046536aa86482d0e9fac5d0485dd89a6a4514960d01667de53ae66463a85326"
+                   "DeterministicVectorHash":  "sha256:575b3063a6904600d54dafb8e22b626131830127d9a2898dd69e90bae24ee8f9",
+                   "RequestPayloadSha256":  "sha256:03357cdced81fe7e4140aa656a7cb265fb30e8531cb69a7d33fe885c6382a5c2",
+                   "SourceContentSha256":  "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                   "OutputArtifactSha256":  "sha256:afc4f8b4d0f0de8f3f61c9b2f63e969926addc95dcc6b615ee74f55395524582",
+                   "NativeCodeSha256":  "sha256:309c8d45e1d86ea7d584f612439f723845f40b96f83d37cdfa147559eff0d18e",
+                   "MachineHash":  "sha256:ddbec1a7b14ca561b9df1fc04b21b683e5dda3dff215f4c6337f157201ac3374",
+                   "AuthorityHash":  "sha256:333c04dd151a2a6831c039cb9a651df29198be8a04e16ce861d4b6a34a11c954",
+                   "CompilerHash":  "sha256:4521db78925e882dca235def595b69a46cea0a9ad764db2adfecf63e37296f9d"
                }
 }
